@@ -18,7 +18,9 @@ const ROOM = "139038";
 
 app.use(express.json());
 app.use(express.static("public"));
-
+app.get("/", (req, res) => {
+    res.sendFile(__dirname + "/index.html");
+});
 // ตรวจสอบสถานะระบบ
 app.get("/status", (req, res) => {
   res.json({
