@@ -21,6 +21,10 @@ app.use(express.static("public"));
 app.get("/", (req, res) => {
     res.sendFile(__dirname + "/index.html");
 });
+// เปิดหน้าวิทยุสื่อสาร
+app.get("/radio.html", (req, res) => {
+    res.sendFile(__dirname + "/radio.html");
+});
 // ตรวจสอบสถานะระบบ
 app.get("/status", (req, res) => {
   res.json({
