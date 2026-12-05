@@ -253,6 +253,17 @@ socket.on("webrtc-offer",async data=>{
 
   const pc = createPeer(data.from);
   await pc.setRemoteDescription(data.offer);
+  const queuedCandidates = pendingCandidates[data.from] || [];
+
+for (const candidate of queuedCandidates) {
+  try {
+    await pc.addIceCandidate(candidate);
+  } catch (error) {
+    console.log("ICE Queue:", error);
+  }
+}
+
+delete pendingCandidates[data.from];
 
   const answer = await pc.createAnswer();
   await pc.setLocalDescription(answer);
@@ -270,19 +281,36 @@ socket.on("webrtc-answer",async data=>{
 
   if (!pc.currentRemoteDescription) {
     await pc.setRemoteDescription(data.answer);
+    const queuedCandidates = pendingCandidates[data.from] || [];
+
+for (const candidate of queuedCandidates) {
+  try {
+    await pc.addIceCandidate(candidate);
+  } catch (error) {
+    console.log("ICE Queue:", error);
+  }
+}
+
+delete pendingCandidates[data.from];
   }
 });
 
-socket.on("ice-candidate",async data=>{
-  if (data.from === socket.id) return;
+socket.on("ice-candidate", async data => {
+  if (data.from === socket.id || !data.candidate) return;
 
   const pc = peers[data.from];
+
   if (pc && pc.remoteDescription) {
     try {
       await pc.addIceCandidate(data.candidate);
-    } catch(error) {
-      console.log("ICE:",error);
+    } catch (error) {
+      console.log("ICE:", error);
     }
+  } else {
+    if (!pendingCandidates[data.from]) {
+      pendingCandidates[data.from] = [];
+    }
+    pendingCandidates[data.from].push(data.candidate);
   }
 });
 
