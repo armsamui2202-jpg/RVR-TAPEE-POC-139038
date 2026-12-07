@@ -24,3 +24,13 @@ Microphone access requires HTTPS in production (or localhost during local testin
 
 ## Important operational note
 This is a mesh WebRTC design: every participant sends audio directly to other participants in the same channel. It is suitable for a small group test, but bandwidth and device load rise as the number of simultaneous members grows. For larger deployments, use an SFU media server and a TURN service. The PTT lock is in-memory and resets when the server restarts; multiple server instances require shared state (for example Redis).
+
+
+## Admin dashboard
+- Admin URL: `/admin`
+- Default admin username: `RVRADMIN` (override with `ADMIN_USERNAME`).
+- Set `ADMIN_PASSWORD` and `ADMIN_SESSION_SECRET` as Render environment variables before using the dashboard. Use long, unique random secrets; do not commit them to GitHub or share them in chat.
+- `ADMIN_SESSION_SECRET` should be a random value of at least 32 characters.
+- Admin sessions use an HttpOnly, Secure, SameSite=Strict cookie and expire after 12 hours.
+- Login attempts are rate-limited in memory. Admin actions: view online members and room status, remove an online socket, release PTT in a room, and broadcast a notice to connected clients.
+- The admin dashboard does not yet provide persistent member accounts or durable audit history. Those require a database and are a separate next phase.

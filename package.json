@@ -1,7 +1,7 @@
 {
   "name": "rvr_tapee_server",
   "version": "1.0.0",
-  "description": "",
+  "description": "RVR TAPEE POC 139038 server with protected admin dashboard",
   "main": "index.js",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
