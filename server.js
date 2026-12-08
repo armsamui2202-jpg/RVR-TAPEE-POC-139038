@@ -33,6 +33,9 @@ const DEFAULT_DEPARTMENTS = [
 ];
 const DATA_DIR = process.env.RVR_DATA_DIR || path.join(__dirname, 'data');
 const DATA_FILE = path.join(DATA_DIR, 'departments.json');
+const MUSIC_DIR = path.join(process.env.RVR_UPLOAD_DIR || DATA_DIR, 'music');
+const MAX_MUSIC_BYTES = 15 * 1024 * 1024;
+let musicState = { action: 'stop', url: '', title: '', by: '', position: 0, startedAt: 0 };
 function loadDepartments() {
   try {
     const parsed = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
@@ -63,8 +66,10 @@ const LEVELS = [
 const members = new Map(); // socket.id -> { name, channel }
 const talkers = new Map(); // channel -> socket.id
 
-app.use(express.json());
-app.use(express.static('public'));
+app.use(express.json({ limit: '22mb' }));
+app.use(express.static(path.join(__dirname, 'public')));
+fs.mkdirSync(MUSIC_DIR, { recursive: true });
+app.use('/media/music', express.static(MUSIC_DIR, { fallthrough: false, setHeaders(res) { res.setHeader('Cache-Control', 'public, max-age=86400'); } }));
 app.get('/', (req, res) => res.sendFile(__dirname + '/public/radio.html'));
 app.get('/status', (req, res) => res.json({
   system: 'RVR TAPEE POC', room: MAIN_ROOM, status: 'ONLINE', service: 'PUSH TO TALK',
@@ -72,6 +77,41 @@ app.get('/status', (req, res) => res.json({
 }));
 app.get('/api/channels', (req, res) => res.json(CHANNELS.map(c => ({ ...c, online: countInChannel(c.id) }))));
 app.get('/api/departments', (req, res) => res.json(departments));
+app.get('/api/music/library', (req, res) => {
+  try {
+    const songs = fs.readdirSync(MUSIC_DIR).filter(name => name.toLowerCase().endsWith('.mp3')).map(name => {
+      const stat = fs.statSync(path.join(MUSIC_DIR, name));
+      return { id: name, title: name.replace(/^[a-f0-9-]+__/, '').replace(/\.mp3$/i, '').replace(/[_-]+/g, ' '), url: `/media/music/${encodeURIComponent(name)}`, size: stat.size };
+    }).sort((a,b) => a.title.localeCompare(b.title, 'th'));
+    res.json(songs);
+  } catch { res.json([]); }
+});
+app.post('/api/admin/music/upload', requireAdmin, (req, res) => {
+  const title = String(req.body?.title || 'เพลง RVR').trim().slice(0, 90);
+  const data = String(req.body?.data || '');
+  const match = data.match(/^data:audio\/(?:mpeg|mp3);base64,([A-Za-z0-9+/=]+)$/i);
+  if (!match) return res.status(400).json({ error: 'กรุณาเลือกไฟล์ MP3 ที่ถูกต้อง' });
+  const buffer = Buffer.from(match[1], 'base64');
+  if (!buffer.length || buffer.length > MAX_MUSIC_BYTES) return res.status(413).json({ error: 'ไฟล์ต้องมีขนาดไม่เกิน 15 MB' });
+  const isMp3 = buffer.subarray(0, 3).toString() === 'ID3' || (buffer.length > 1 && buffer[0] === 0xff && (buffer[1] & 0xe0) === 0xe0);
+  if (!isMp3) return res.status(400).json({ error: 'เนื้อหาไฟล์ไม่ใช่ MP3 ที่ถูกต้อง' });
+  const safeTitle = title.replace(/[^\p{L}\p{N} _.-]/gu, '').trim().replace(/\s+/g, '_').slice(0, 70) || 'เพลง_RVR';
+  const filename = `${require('crypto').randomUUID()}__${safeTitle}.mp3`;
+  fs.writeFileSync(path.join(MUSIC_DIR, filename), buffer, { flag: 'wx' });
+  res.status(201).json({ success: true, song: { id: filename, title, url: `/media/music/${encodeURIComponent(filename)}`, size: buffer.length } });
+});
+app.delete('/api/admin/music/:id', requireAdmin, (req, res) => {
+  const id = path.basename(String(req.params.id || ''));
+  if (!id.toLowerCase().endsWith('.mp3')) return res.status(400).json({ error: 'ไฟล์ไม่ถูกต้อง' });
+  const target = path.join(MUSIC_DIR, id);
+  if (!fs.existsSync(target)) return res.status(404).json({ error: 'ไม่พบเพลง' });
+  if (musicState.url === `/media/music/${encodeURIComponent(id)}`) {
+    musicState = { action: 'stop', url: '', title: '', by: '', position: 0, startedAt: 0 };
+    io.to('music').emit('music-state', musicState);
+  }
+  fs.unlinkSync(target);
+  res.json({ success: true });
+});
 app.get('/api/levels', (req, res) => res.json(LEVELS));
 function requireAdmin(req, res, next) {
   const configured = process.env.RVR_ADMIN_KEY;
@@ -177,6 +217,7 @@ io.on('connection', socket => {
     socket.emit('room-joined', { room: channel, name, socketId: socket.id, members: existing, online: existing.length + 1, profile: memberProfiles.get(socket.id) });
     socket.to(channel).emit('member-joined', { id: socket.id, name, online: existing.length + 1 });
     io.to(channel).emit('channel-count', { channel, online: existing.length + 1 });
+    if (channel === 'music') socket.emit('music-state', { ...musicState, syncAt: Date.now() });
   });
 
   socket.on('leave-room', () => leaveChannel(socket));
@@ -204,16 +245,31 @@ io.on('connection', socket => {
     if (!member || member.channel !== 'music') return;
     const url = typeof data?.url === 'string' ? data.url.trim() : '';
     try {
-      const parsed = new URL(url);
+      const parsed = new URL(url, 'https://rvr.local');
       if (!['http:', 'https:'].includes(parsed.protocol)) return;
+      if (url.startsWith('/media/music/')) {
+        const file = path.basename(decodeURIComponent(parsed.pathname.split('/').pop()));
+        if (!file.toLowerCase().endsWith('.mp3') || !fs.existsSync(path.join(MUSIC_DIR, file))) return;
+      }
     } catch { return; }
-    io.to('music').emit('music-state', { action: 'play', url, title: String(data?.title || 'เพลงจากสมาชิก').slice(0, 100), by: member.name });
+    musicState = { action: 'play', url, title: String(data?.title || 'เพลงจากสมาชิก').slice(0, 100), by: member.name, position: 0, startedAt: Date.now() };
+    io.to('music').emit('music-state', { ...musicState, syncAt: Date.now() });
   });
   socket.on('music-control', data => {
     const member = members.get(socket.id);
     if (!member || member.channel !== 'music') return;
-    if (!['pause', 'resume', 'stop'].includes(data?.action)) return;
-    io.to('music').emit('music-state', { action: data.action, by: member.name });
+    const action = data?.action;
+    if (!['pause', 'resume', 'stop'].includes(action)) return;
+    const now = Date.now();
+    if (action === 'pause' && musicState.action === 'play') {
+      musicState.position += Math.max(0, (now - musicState.startedAt) / 1000);
+      musicState.action = 'pause'; musicState.startedAt = 0;
+    } else if (action === 'resume' && ['pause', 'play'].includes(musicState.action)) {
+      musicState.action = 'play'; musicState.startedAt = now;
+    } else if (action === 'stop') {
+      musicState = { action: 'stop', url: '', title: '', by: member.name, position: 0, startedAt: 0 };
+    }
+    io.to('music').emit('music-state', { ...musicState, by: member.name, syncAt: now });
   });
 
   socket.on('webrtc-offer', data => relayToPeer(socket, 'webrtc-offer', data, 'offer'));
