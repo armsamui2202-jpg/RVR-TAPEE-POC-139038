@@ -51,3 +51,12 @@ This is a mesh WebRTC design: every participant sends audio directly to other pa
 - เซิร์ฟเวอร์ส่งสถานะเพลงและเวลาเริ่ม/ตำแหน่งเพลงให้สมาชิกใหม่ เพื่อซิงก์ตำแหน่งการเล่นโดยประมาณ
 - เบราว์เซอร์มือถืออาจบล็อก autoplay; สมาชิกอาจต้องแตะปุ่มเล่นบน audio player ครั้งแรกด้วยตนเอง
 - ระบบนี้เก็บไฟล์บน Persistent Disk ของเซิร์ฟเวอร์ ไม่ใช่บริการ CDN; จำกัดไฟล์ 15 MB ต่อเพลง
+
+
+## RVR MUSIC ROOM V2.3 — MP3 + YouTube
+
+- MP3 files uploaded by an administrator are served from `/media/music/` and selected from the music library.
+- HTTPS audio URLs must point directly to playable audio media; ordinary web pages and YouTube watch URLs are not audio-file URLs.
+- YouTube links (`youtube.com/watch`, `youtu.be`, `/shorts/`, `/embed/`, `/live/`) are played using the official YouTube IFrame Player API, separately from the HTML audio player.
+- Shared play/pause/resume/stop state is broadcast to members in the `music` room. Mobile browsers may require each listener to tap the YouTube play button once because autoplay can be blocked.
+- Some YouTube videos cannot be embedded due to owner settings, age/region restrictions, or YouTube policy. Use content you have permission to play and embed.

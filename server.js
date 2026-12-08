@@ -35,7 +35,7 @@ const DATA_DIR = process.env.RVR_DATA_DIR || path.join(__dirname, 'data');
 const DATA_FILE = path.join(DATA_DIR, 'departments.json');
 const MUSIC_DIR = path.join(process.env.RVR_UPLOAD_DIR || DATA_DIR, 'music');
 const MAX_MUSIC_BYTES = 15 * 1024 * 1024;
-let musicState = { action: 'stop', url: '', title: '', by: '', position: 0, startedAt: 0 };
+let musicState = { action: 'stop', sourceType: 'audio', videoId: '', url: '', title: '', by: '', position: 0, startedAt: 0 };
 function loadDepartments() {
   try {
     const parsed = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
@@ -244,15 +244,25 @@ io.on('connection', socket => {
     const member = members.get(socket.id);
     if (!member || member.channel !== 'music') return;
     const url = typeof data?.url === 'string' ? data.url.trim() : '';
+    const sourceType = data?.sourceType === 'youtube' ? 'youtube' : 'audio';
+    let videoId = '';
     try {
       const parsed = new URL(url, 'https://rvr.local');
       if (!['http:', 'https:'].includes(parsed.protocol)) return;
-      if (url.startsWith('/media/music/')) {
+      if (sourceType === 'youtube') {
+        const host = parsed.hostname.replace(/^www\./i, '').toLowerCase();
+        if (host === 'youtu.be') videoId = parsed.pathname.split('/').filter(Boolean)[0] || '';
+        else if (['youtube.com', 'm.youtube.com', 'music.youtube.com'].includes(host)) {
+          if (parsed.pathname === '/watch') videoId = parsed.searchParams.get('v') || '';
+          else videoId = (parsed.pathname.match(/^\/(?:embed|shorts|live)\/([\w-]{11})/) || [])[1] || '';
+        }
+        if (!/^[\w-]{11}$/.test(videoId)) return;
+      } else if (url.startsWith('/media/music/')) {
         const file = path.basename(decodeURIComponent(parsed.pathname.split('/').pop()));
         if (!file.toLowerCase().endsWith('.mp3') || !fs.existsSync(path.join(MUSIC_DIR, file))) return;
-      }
+      } else if (!/^https:\/\//i.test(url)) return;
     } catch { return; }
-    musicState = { action: 'play', url, title: String(data?.title || 'เพลงจากสมาชิก').slice(0, 100), by: member.name, position: 0, startedAt: Date.now() };
+    musicState = { action: 'play', sourceType, videoId, url, title: String(data?.title || 'เพลงจากสมาชิก').slice(0, 100), by: member.name, position: 0, startedAt: Date.now() };
     io.to('music').emit('music-state', { ...musicState, syncAt: Date.now() });
   });
   socket.on('music-control', data => {
@@ -267,7 +277,7 @@ io.on('connection', socket => {
     } else if (action === 'resume' && ['pause', 'play'].includes(musicState.action)) {
       musicState.action = 'play'; musicState.startedAt = now;
     } else if (action === 'stop') {
-      musicState = { action: 'stop', url: '', title: '', by: member.name, position: 0, startedAt: 0 };
+      musicState = { action: 'stop', sourceType: 'audio', videoId: '', url: '', title: '', by: member.name, position: 0, startedAt: 0 };
     }
     io.to('music').emit('music-state', { ...musicState, by: member.name, syncAt: now });
   });

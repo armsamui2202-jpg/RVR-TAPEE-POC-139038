@@ -1,7 +1,7 @@
 {
   "name": "rvr_tapee_server",
-  "version": "2.2.0",
-  "description": "RVR TAPEE POC server with synchronized music library and administration",
+  "version": "2.3.0",
+  "description": "RVR TAPEE POC server with synchronized MP3 and YouTube music room",
   "main": "index.js",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
