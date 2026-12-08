@@ -79,6 +79,9 @@ const talkers = new Map(); // channel -> socket.id
 
 app.use(express.json({ limit: '22mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
+// Explicit admin dashboard route
+app.get('/admin', (req, res) => res.sendFile(path.join(__dirname, 'public', 'admin.html')));
+app.get('/admin.html', (req, res) => res.sendFile(path.join(__dirname, 'public', 'admin.html')));
 fs.mkdirSync(MUSIC_DIR, { recursive: true });
 app.use('/media/music', express.static(MUSIC_DIR, { fallthrough: false, setHeaders(res) { res.setHeader('Cache-Control', 'public, max-age=86400'); } }));
 app.get('/', (req, res) => res.sendFile(__dirname + '/public/radio.html'));
@@ -134,7 +137,29 @@ app.post('/api/admin/accounts', requireAdmin, (req,res)=>{
 });
 app.patch('/api/admin/accounts/:id', requireAdmin, (req,res)=>{ const a=accounts.find(x=>x.id===req.params.id); if(!a)return res.status(404).json({error:'ไม่พบบัญชี'}); const b=req.body||{}; if(b.name!==undefined)a.name=String(b.name).trim().slice(0,80); if(b.level!==undefined){const n=Number(b.level);if(!Number.isInteger(n)||n<1||n>10)return res.status(400).json({error:'Level ต้องอยู่ระหว่าง 1–10'});a.level=n;} if(b.photoUrl!==undefined)a.photoUrl=String(b.photoUrl).slice(0,500); if(b.roomIds!==undefined)a.roomIds=Array.isArray(b.roomIds)?b.roomIds.filter(id=>channelMap.has(id)):[]; if(b.active!==undefined)a.active=!!b.active; if(b.pttBlocked!==undefined)a.pttBlocked=!!b.pttBlocked; if(b.password){if(String(b.password).length<8)return res.status(400).json({error:'รหัสผ่านต้องมีอย่างน้อย 8 ตัว'});const hp=hashPassword(b.password);a.salt=hp.salt;a.passwordHash=hp.hash;} saveJson(ACCOUNTS_FILE,accounts); audit('admin','ACCOUNT_UPDATE',a.memberId,JSON.stringify({level:a.level,active:a.active,pttBlocked:a.pttBlocked})); if(a.pttBlocked||!a.active) forceStopAccount(a.id); res.json(publicAccount(a)); });
 app.delete('/api/admin/accounts/:id', requireAdmin, (req,res)=>{const a=accounts.find(x=>x.id===req.params.id);if(!a)return res.status(404).json({error:'ไม่พบบัญชี'});accounts=accounts.filter(x=>x.id!==a.id);saveJson(ACCOUNTS_FILE,accounts);audit('admin','ACCOUNT_DELETE',a.memberId);forceStopAccount(a.id);res.json({success:true});});
-app.post('/api/member/login',(req,res)=>{const key=String(req.body?.login||'').trim().toUpperCase();const a=accounts.find(x=>x.memberId===key||x.name.toUpperCase()===key);if(!a||!a.active||!verifyPassword(req.body?.password,a))return res.status(401).json({error:'ชื่อหรือรหัสสมาชิก หรือรหัสผ่านไม่ถูกต้อง'});const token=crypto.randomBytes(32).toString('hex');memberTokens.set(token,a.id);res.json({token,member:publicAccount(a)});});
+app.post('/api/member/register',(req,res)=>{
+  const memberId=String(req.body?.memberId||'').trim().toUpperCase().slice(0,30);
+  const name=String(req.body?.name||'').trim().slice(0,80);
+  const password=String(req.body?.password||'');
+  const photoUrl=String(req.body?.photoUrl||'').trim().slice(0,500);
+  if(!/^[A-Z0-9_-]{3,30}$/.test(memberId)) return res.status(400).json({error:'รหัสสมาชิกต้องเป็น A-Z, 0-9, _ หรือ - จำนวน 3–30 ตัว'});
+  if(name.length<2) return res.status(400).json({error:'กรุณากรอกชื่ออย่างน้อย 2 ตัวอักษร'});
+  if(password.length<8) return res.status(400).json({error:'รหัสผ่านต้องมีอย่างน้อย 8 ตัวอักษร'});
+  if(photoUrl && !/^https:\/\//i.test(photoUrl)) return res.status(400).json({error:'รูปโปรไฟล์ต้องเป็นลิงก์ HTTPS'});
+  if(accounts.some(a=>a.memberId===memberId)) return res.status(409).json({error:'รหัสสมาชิกนี้ถูกใช้แล้ว'});
+  if(accounts.some(a=>a.name.toLowerCase()===name.toLowerCase())) return res.status(409).json({error:'ชื่อนี้มีบัญชีแล้ว กรุณาใช้ชื่ออื่นหรือติดต่อผู้ดูแล'});
+  const hp=hashPassword(password);
+  const a={id:crypto.randomUUID(),memberId,name,level:1,photoUrl,roomIds:[MAIN_ROOM],active:false,pttBlocked:false,approvalPending:true,createdAt:new Date().toISOString(),salt:hp.salt,passwordHash:hp.hash};
+  accounts.push(a);saveJson(ACCOUNTS_FILE,accounts);audit('self-register','ACCOUNT_REGISTER',memberId,'รอผู้ดูแลอนุมัติ');
+  res.status(201).json({success:true,message:'สมัครสมาชิกสำเร็จ กรุณารอผู้ดูแลระบบอนุมัติบัญชีก่อนเข้าสู่ระบบ',member:{memberId,name,level:1,approvalPending:true}});
+});
+app.post('/api/member/login',(req,res)=>{
+  const key=String(req.body?.login||'').trim().toUpperCase();
+  const a=accounts.find(x=>x.memberId===key||x.name.toUpperCase()===key);
+  if(!a||!verifyPassword(req.body?.password,a))return res.status(401).json({error:'ชื่อหรือรหัสสมาชิก หรือรหัสผ่านไม่ถูกต้อง'});
+  if(!a.active)return res.status(403).json({error:'บัญชีสมัครแล้ว แต่ยังรอผู้ดูแลระบบอนุมัติ กรุณาติดต่อแอดมิน'});
+  const token=crypto.randomBytes(32).toString('hex');memberTokens.set(token,a.id);res.json({token,member:publicAccount(a)});
+});
 const memberTokens = new Map();
 app.get('/api/member/me',(req,res)=>{const token=String(req.get('authorization')||'').replace(/^Bearer\s+/i,'');const a=accounts.find(x=>x.id===memberTokens.get(token));if(!a||!a.active)return res.status(401).json({error:'กรุณาเข้าสู่ระบบใหม่'});res.json(publicAccount(a));});
 function requireAdmin(req, res, next) {
@@ -259,7 +284,8 @@ io.on('connection', socket => {
     const member = members.get(socket.id);
     if (!member || member.channel === 'music') return;
     const aid=socketAccounts.get(socket.id); const account=accounts.find(a=>a.id===aid); const profile=memberProfiles.get(socket.id)||{};
-    if((account && (!account.active || account.pttBlocked)) || profile.pttBlocked){socket.emit('ptt-denied',{reason:'บัญชีนี้ถูกระงับสิทธิ์ PTT'});return;}
+    if(!account){socket.emit('ptt-denied',{reason:'กรุณาเข้าสู่ระบบสมาชิกก่อนใช้ PTT'});return;}
+    if(!account.active || account.pttBlocked || profile.pttBlocked){socket.emit('ptt-denied',{reason:'บัญชีนี้ถูกระงับสิทธิ์ PTT'});return;}
     const current = talkers.get(member.channel);
     if (current && current !== socket.id) {
       socket.emit('ptt-denied', { reason: 'มีสมาชิกท่านอื่นกำลังพูด กรุณารอสักครู่' });
