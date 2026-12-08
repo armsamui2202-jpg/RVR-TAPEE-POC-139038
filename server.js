@@ -33,6 +33,9 @@ const DEFAULT_DEPARTMENTS = [
 ];
 const DATA_DIR = process.env.RVR_DATA_DIR || path.join(__dirname, 'data');
 const DATA_FILE = path.join(DATA_DIR, 'departments.json');
+const ACCOUNTS_FILE = path.join(DATA_DIR, 'accounts.json');
+const ROOMS_FILE = path.join(DATA_DIR, 'rooms.json');
+const AUDIT_FILE = path.join(DATA_DIR, 'audit.json');
 const MUSIC_DIR = path.join(process.env.RVR_UPLOAD_DIR || DATA_DIR, 'music');
 const MAX_MUSIC_BYTES = 15 * 1024 * 1024;
 let musicState = { action: 'stop', sourceType: 'audio', videoId: '', url: '', title: '', by: '', position: 0, startedAt: 0 };
@@ -48,21 +51,29 @@ function saveDepartments() {
   fs.writeFileSync(DATA_FILE, JSON.stringify(departments, null, 2));
 }
 for (const dept of departments) {
-  if (!CHANNELS.some(c => c.id === dept.channelId)) CHANNELS.push({
-    id: dept.channelId, name: dept.name, short: dept.name.slice(0, 16),
-    description: `ห้องสื่อสารประจำ${dept.name}`, departmentId: dept.id
-  });
+  if (!CHANNELS.some(c => c.id === dept.channelId)) CHANNELS.push({ id: dept.channelId, name: dept.name, short: dept.name.slice(0, 16), description: `ห้องสื่อสารประจำ${dept.name}`, departmentId: dept.id });
 }
+const customRooms = loadJson(ROOMS_FILE, []);
+for (const room of customRooms) { if (room?.id && !CHANNELS.some(c=>c.id===room.id)) CHANNELS.push(room); }
 const channelMap = new Map(CHANNELS.map(c => [c.id, c]));
 const memberProfiles = new Map(); // socket.id -> { level, departmentId }
 const LEVELS = [
-  { level: 1, name: 'สมาชิกทั่วไป' },
-  { level: 2, name: 'อาสาแจ้งเหตุ' },
-  { level: 3, name: 'หัวหน้าหน่วย' },
-  { level: 4, name: 'ผู้ดูแลห้อง' },
-  { level: 5, name: 'ผู้ดูแลระบบ' },
-  { level: 6, name: 'SUPER ADMIN' }
+  { level: 1, name: 'สมาชิกทั่วไป' }, { level: 2, name: 'อาสาแจ้งเหตุ' },
+  { level: 3, name: 'อาสาสมัครประจำ' }, { level: 4, name: 'อาสาสมัครอาวุโส' },
+  { level: 5, name: 'หัวหน้าชุด' }, { level: 6, name: 'หัวหน้าห้อง' },
+  { level: 7, name: 'ผู้ช่วยแอดมิน' }, { level: 8, name: 'แอดมิน' },
+  { level: 9, name: 'ผู้ดูแลระบบอาวุโส' }, { level: 10, name: 'SUPER ADMIN' }
 ];
+const crypto = require('crypto');
+let accounts = loadJson(ACCOUNTS_FILE, []);
+let auditLog = loadJson(AUDIT_FILE, []);
+const socketAccounts = new Map();
+function loadJson(file, fallback) { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; } }
+function saveJson(file, value) { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(file, JSON.stringify(value, null, 2)); }
+function audit(actor, action, target, detail='') { auditLog.unshift({ at: new Date().toISOString(), actor, action, target, detail }); auditLog = auditLog.slice(0, 500); saveJson(AUDIT_FILE, auditLog); }
+function hashPassword(password, salt=crypto.randomBytes(16).toString('hex')) { const hash=crypto.scryptSync(String(password), salt, 64).toString('hex'); return {salt, hash}; }
+function verifyPassword(password, a) { if(!a?.salt || !a?.passwordHash) return false; const h=crypto.scryptSync(String(password), a.salt, 64); return crypto.timingSafeEqual(h, Buffer.from(a.passwordHash,'hex')); }
+function publicAccount(a) { const {passwordHash, salt, ...safe}=a; return safe; }
 const members = new Map(); // socket.id -> { name, channel }
 const talkers = new Map(); // channel -> socket.id
 
@@ -113,6 +124,19 @@ app.delete('/api/admin/music/:id', requireAdmin, (req, res) => {
   res.json({ success: true });
 });
 app.get('/api/levels', (req, res) => res.json(LEVELS));
+app.get('/api/admin/accounts', requireAdmin, (req,res)=>res.json(accounts.map(publicAccount)));
+app.get('/api/admin/audit', requireAdmin, (req,res)=>res.json(auditLog.slice(0,100)));
+app.post('/api/admin/accounts', requireAdmin, (req,res)=>{
+  const memberId=String(req.body?.memberId||'').trim().toUpperCase().slice(0,30); const name=String(req.body?.name||'').trim().slice(0,80); const password=String(req.body?.password||''); const level=Number(req.body?.level||1);
+  if(!/^[A-Z0-9_-]{3,30}$/.test(memberId)||name.length<2||password.length<8||!Number.isInteger(level)||level<1||level>10) return res.status(400).json({error:'กรอกรหัสสมาชิก ชื่อ รหัสผ่านอย่างน้อย 8 ตัว และ Level 1–10 ให้ถูกต้อง'});
+  if(accounts.some(a=>a.memberId===memberId)) return res.status(409).json({error:'รหัสสมาชิกนี้มีแล้ว'});
+  const hp=hashPassword(password); const a={id:crypto.randomUUID(),memberId,name,level,photoUrl:String(req.body?.photoUrl||'').slice(0,500),roomIds:Array.isArray(req.body?.roomIds)?req.body.roomIds.filter(id=>channelMap.has(id)):[],active:true,pttBlocked:false,createdAt:new Date().toISOString(),salt:hp.salt,passwordHash:hp.hash}; accounts.push(a); saveJson(ACCOUNTS_FILE,accounts); audit('admin','ACCOUNT_CREATE',memberId); res.status(201).json(publicAccount(a));
+});
+app.patch('/api/admin/accounts/:id', requireAdmin, (req,res)=>{ const a=accounts.find(x=>x.id===req.params.id); if(!a)return res.status(404).json({error:'ไม่พบบัญชี'}); const b=req.body||{}; if(b.name!==undefined)a.name=String(b.name).trim().slice(0,80); if(b.level!==undefined){const n=Number(b.level);if(!Number.isInteger(n)||n<1||n>10)return res.status(400).json({error:'Level ต้องอยู่ระหว่าง 1–10'});a.level=n;} if(b.photoUrl!==undefined)a.photoUrl=String(b.photoUrl).slice(0,500); if(b.roomIds!==undefined)a.roomIds=Array.isArray(b.roomIds)?b.roomIds.filter(id=>channelMap.has(id)):[]; if(b.active!==undefined)a.active=!!b.active; if(b.pttBlocked!==undefined)a.pttBlocked=!!b.pttBlocked; if(b.password){if(String(b.password).length<8)return res.status(400).json({error:'รหัสผ่านต้องมีอย่างน้อย 8 ตัว'});const hp=hashPassword(b.password);a.salt=hp.salt;a.passwordHash=hp.hash;} saveJson(ACCOUNTS_FILE,accounts); audit('admin','ACCOUNT_UPDATE',a.memberId,JSON.stringify({level:a.level,active:a.active,pttBlocked:a.pttBlocked})); if(a.pttBlocked||!a.active) forceStopAccount(a.id); res.json(publicAccount(a)); });
+app.delete('/api/admin/accounts/:id', requireAdmin, (req,res)=>{const a=accounts.find(x=>x.id===req.params.id);if(!a)return res.status(404).json({error:'ไม่พบบัญชี'});accounts=accounts.filter(x=>x.id!==a.id);saveJson(ACCOUNTS_FILE,accounts);audit('admin','ACCOUNT_DELETE',a.memberId);forceStopAccount(a.id);res.json({success:true});});
+app.post('/api/member/login',(req,res)=>{const key=String(req.body?.login||'').trim().toUpperCase();const a=accounts.find(x=>x.memberId===key||x.name.toUpperCase()===key);if(!a||!a.active||!verifyPassword(req.body?.password,a))return res.status(401).json({error:'ชื่อหรือรหัสสมาชิก หรือรหัสผ่านไม่ถูกต้อง'});const token=crypto.randomBytes(32).toString('hex');memberTokens.set(token,a.id);res.json({token,member:publicAccount(a)});});
+const memberTokens = new Map();
+app.get('/api/member/me',(req,res)=>{const token=String(req.get('authorization')||'').replace(/^Bearer\s+/i,'');const a=accounts.find(x=>x.id===memberTokens.get(token));if(!a||!a.active)return res.status(401).json({error:'กรุณาเข้าสู่ระบบใหม่'});res.json(publicAccount(a));});
 function requireAdmin(req, res, next) {
   const configured = process.env.RVR_ADMIN_KEY;
   if (!configured) return res.status(503).json({ error: 'ยังไม่ได้ตั้งค่า RVR_ADMIN_KEY ใน Environment ของเซิร์ฟเวอร์' });
@@ -122,6 +146,10 @@ function requireAdmin(req, res, next) {
 function broadcastChannels() {
   io.emit('channels', CHANNELS.map(c => ({ ...c, online: countInChannel(c.id) })));
 }
+app.post('/api/admin/rooms', requireAdmin, (req,res)=>{ const name=String(req.body?.name||'').trim().slice(0,60); const description=String(req.body?.description||'').trim().slice(0,160); if(name.length<2)return res.status(400).json({error:'ชื่อห้องสั้นเกินไป'}); const id='room-'+crypto.randomUUID().slice(0,8); const room={id,name,short:name.slice(0,16),description,online:0,custom:true}; CHANNELS.push(room);customRooms.push(room);saveJson(ROOMS_FILE,customRooms);channelMap.set(id,room);broadcastChannels();audit('admin','ROOM_CREATE',id,name);res.status(201).json(room); });
+app.patch('/api/admin/rooms/:id', requireAdmin, (req,res)=>{const c=channelMap.get(req.params.id);if(!c)return res.status(404).json({error:'ไม่พบห้อง'});if(req.body?.name)c.name=String(req.body.name).trim().slice(0,60);if(req.body?.description!==undefined)c.description=String(req.body.description).slice(0,160);c.short=c.name.slice(0,16);const ri=customRooms.findIndex(x=>x.id===c.id);if(ri>=0)customRooms[ri]=c;saveJson(ROOMS_FILE,customRooms);broadcastChannels();audit('admin','ROOM_UPDATE',c.id,c.name);res.json(c);});
+app.delete('/api/admin/rooms/:id', requireAdmin, (req,res)=>{const id=req.params.id;if(id===MAIN_ROOM||['incident','fire','rescue','coordination','control','music'].includes(id))return res.status(403).json({error:'ไม่อนุญาตให้ลบห้องระบบหลัก'});if(!channelMap.has(id))return res.status(404).json({error:'ไม่พบห้อง'});if(countInChannel(id))return res.status(409).json({error:'ยังมีสมาชิกอยู่ในห้อง'});CHANNELS.splice(CHANNELS.findIndex(c=>c.id===id),1);const ri=customRooms.findIndex(x=>x.id===id);if(ri>=0)customRooms.splice(ri,1);saveJson(ROOMS_FILE,customRooms);channelMap.delete(id);departments=departments.filter(d=>d.channelId!==id);saveDepartments();accounts.forEach(a=>a.roomIds=(a.roomIds||[]).filter(x=>x!==id));saveJson(ACCOUNTS_FILE,accounts);broadcastChannels();audit('admin','ROOM_DELETE',id);res.json({success:true});});
+function forceStopAccount(accountId){for(const [sid,aid] of socketAccounts){if(aid!==accountId)continue;const m=members.get(sid);if(m&&talkers.get(m.channel)===sid){talkers.delete(m.channel);io.to(m.channel).emit('ptt-status',{id:sid,name:m.name,status:'RECEIVING',forced:true});io.to(sid).emit('ptt-denied',{reason:'สิทธิ์ PTT ถูกระงับโดยผู้ดูแล'});}}}
 app.post('/api/admin/departments', requireAdmin, (req, res) => {
   const name = String(req.body?.name || '').trim().slice(0, 60);
   if (name.length < 2) return res.status(400).json({ error: 'กรุณาระบุชื่อหน่วยงานอย่างน้อย 2 ตัวอักษร' });
@@ -163,9 +191,10 @@ app.patch('/api/admin/members/:socketId', requireAdmin, (req, res) => {
   const current = memberProfiles.get(req.params.socketId) || { level: 1, departmentId: null };
   const level = req.body?.level === undefined ? current.level : Number(req.body.level);
   const departmentId = req.body?.departmentId === undefined ? current.departmentId : req.body.departmentId;
-  if (!Number.isInteger(level) || level < 1 || level > 6) return res.status(400).json({ error: 'ระดับต้องอยู่ระหว่าง 1 ถึง 6' });
+  if(req.body?.pttBlocked!==undefined){current.pttBlocked=!!req.body.pttBlocked;memberProfiles.set(req.params.socketId,current);const aid=socketAccounts.get(req.params.socketId);const acc=accounts.find(a=>a.id===aid);if(acc){acc.pttBlocked=current.pttBlocked;saveJson(ACCOUNTS_FILE,accounts);if(acc.pttBlocked)forceStopAccount(acc.id);}}
+  if (!Number.isInteger(level) || level < 1 || level > 10) return res.status(400).json({ error: 'ระดับต้องอยู่ระหว่าง 1 ถึง 10' });
   if (departmentId !== null && departmentId !== '' && !departments.some(d => d.id === departmentId)) return res.status(400).json({ error: 'ไม่พบหน่วยงานที่เลือก' });
-  memberProfiles.set(req.params.socketId, { level, departmentId: departmentId || null });
+  memberProfiles.set(req.params.socketId, { ...current, level, departmentId: departmentId || null });
   io.to(req.params.socketId).emit('member-profile', memberProfiles.get(req.params.socketId));
   res.json({ socketId: req.params.socketId, ...memberProfiles.get(req.params.socketId) });
 });
@@ -192,6 +221,7 @@ function leaveChannel(socket) {
   socket.leave(channel);
   members.delete(socket.id);
   memberProfiles.delete(socket.id);
+  socketAccounts.delete(socket.id);
   io.to(channel).emit('channel-count', { channel, online: countInChannel(channel) });
 }
 function relayToPeer(socket, event, data, field) {
@@ -208,8 +238,12 @@ io.on('connection', socket => {
 
   socket.on('join-room', data => {
     const channel = typeof data?.channel === 'string' && channelMap.has(data.channel) ? data.channel : MAIN_ROOM;
-    const name = String(data?.name || 'สมาชิก RVR').trim().slice(0, 40) || 'สมาชิก RVR';
+    const account = data?.token ? accounts.find(a=>a.id===memberTokens.get(String(data.token)) && a.active) : null;
+    if(data?.token && !account){ socket.emit('join-denied',{reason:'บัญชีไม่ถูกต้องหรือถูกระงับ'}); return; }
+    if(account && Array.isArray(account.roomIds) && account.roomIds.length && !account.roomIds.includes(channel)){socket.emit('join-denied',{reason:'บัญชีนี้ไม่ได้รับอนุญาตให้เข้าห้องนี้'});return;}
+    const name = account ? account.name : (String(data?.name || 'สมาชิก RVR').trim().slice(0, 40) || 'สมาชิก RVR');
     leaveChannel(socket);
+    if(account){socketAccounts.set(socket.id,account.id);memberProfiles.set(socket.id,{level:account.level,memberId:account.memberId,photoUrl:account.photoUrl,pttBlocked:account.pttBlocked});}
     const existing = roster(channel);
     members.set(socket.id, { name, channel });
     if (!memberProfiles.has(socket.id)) memberProfiles.set(socket.id, { level: 1, departmentId: null });
@@ -224,6 +258,8 @@ io.on('connection', socket => {
   socket.on('ptt-start', () => {
     const member = members.get(socket.id);
     if (!member || member.channel === 'music') return;
+    const aid=socketAccounts.get(socket.id); const account=accounts.find(a=>a.id===aid); const profile=memberProfiles.get(socket.id)||{};
+    if((account && (!account.active || account.pttBlocked)) || profile.pttBlocked){socket.emit('ptt-denied',{reason:'บัญชีนี้ถูกระงับสิทธิ์ PTT'});return;}
     const current = talkers.get(member.channel);
     if (current && current !== socket.id) {
       socket.emit('ptt-denied', { reason: 'มีสมาชิกท่านอื่นกำลังพูด กรุณารอสักครู่' });
