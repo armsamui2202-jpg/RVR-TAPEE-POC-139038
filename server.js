@@ -1,7 +1,8 @@
 const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
-const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 
 const app = express();
 const server = http.createServer(app);
@@ -19,139 +20,115 @@ const CHANNELS = [
   { id: 'fire', name: 'ห้องอาสาดับเพลิง', short: 'อาสาดับเพลิง', description: 'ประสานงานอาสาดับเพลิง' },
   { id: 'rescue', name: 'ห้องกู้ภัย', short: 'กู้ภัย', description: 'ประสานงานช่วยเหลือและกู้ภัย' },
   { id: 'coordination', name: 'ห้องประสานงาน', short: 'ประสานงาน', description: 'ประสานกำลังและหน่วยปฏิบัติการ' },
-  { id: 'control', name: 'ห้องประกาศจากศูนย์', short: 'ประกาศศูนย์', description: 'ประกาศข่าวสารจากศูนย์ควบคุม' }
+  { id: 'control', name: 'ห้องประกาศจากศูนย์', short: 'ประกาศศูนย์', description: 'ประกาศข่าวสารจากศูนย์ควบคุม' },
+  { id: 'music', name: 'RVR MUSIC ROOM', short: 'ฟังเพลง', description: 'ห้องฟังเพลงออนไลน์ แยกจากระบบ PTT', type: 'music' }
 ];
+const DEFAULT_DEPARTMENTS = [
+  { id: 'center', name: 'ศูนย์กลาง RVR TAPEE', channelId: '139038' },
+  { id: 'incident-dept', name: 'ฝ่ายอาสาแจ้งเหตุ', channelId: 'incident' },
+  { id: 'fire-dept', name: 'ฝ่ายอาสาดับเพลิง', channelId: 'fire' },
+  { id: 'rescue-dept', name: 'ฝ่ายกู้ภัย', channelId: 'rescue' },
+  { id: 'coord-dept', name: 'ฝ่ายประสานงาน', channelId: 'coordination' },
+  { id: 'control-dept', name: 'ฝ่ายตอบโต้ภัยพิบัติ', channelId: 'control' }
+];
+const DATA_DIR = process.env.RVR_DATA_DIR || path.join(__dirname, 'data');
+const DATA_FILE = path.join(DATA_DIR, 'departments.json');
+function loadDepartments() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+    return Array.isArray(parsed) ? parsed : DEFAULT_DEPARTMENTS;
+  } catch { return DEFAULT_DEPARTMENTS; }
+}
+let departments = loadDepartments();
+function saveDepartments() {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.writeFileSync(DATA_FILE, JSON.stringify(departments, null, 2));
+}
+for (const dept of departments) {
+  if (!CHANNELS.some(c => c.id === dept.channelId)) CHANNELS.push({
+    id: dept.channelId, name: dept.name, short: dept.name.slice(0, 16),
+    description: `ห้องสื่อสารประจำ${dept.name}`, departmentId: dept.id
+  });
+}
 const channelMap = new Map(CHANNELS.map(c => [c.id, c]));
+const memberProfiles = new Map(); // socket.id -> { level, departmentId }
+const LEVELS = [
+  { level: 1, name: 'สมาชิกทั่วไป' },
+  { level: 2, name: 'อาสาแจ้งเหตุ' },
+  { level: 3, name: 'หัวหน้าหน่วย' },
+  { level: 4, name: 'ผู้ดูแลห้อง' },
+  { level: 5, name: 'ผู้ดูแลระบบ' },
+  { level: 6, name: 'SUPER ADMIN' }
+];
 const members = new Map(); // socket.id -> { name, channel }
 const talkers = new Map(); // channel -> socket.id
 
-app.use(express.json({ limit: '64kb' }));
+app.use(express.json());
 app.use(express.static('public'));
-
-// Admin authentication uses secrets stored in Render environment variables.
-// No default password is shipped in source code.
-const ADMIN_USERNAME = process.env.ADMIN_USERNAME || 'RVRADMIN';
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
-const ADMIN_SESSION_SECRET = process.env.ADMIN_SESSION_SECRET;
-const ADMIN_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
-const loginAttempts = new Map();
-
-function safeEqual(a, b) {
-  const aa = Buffer.from(String(a));
-  const bb = Buffer.from(String(b));
-  return aa.length === bb.length && crypto.timingSafeEqual(aa, bb);
-}
-function signSession(payload) {
-  const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
-  const signature = crypto.createHmac('sha256', ADMIN_SESSION_SECRET).update(body).digest('base64url');
-  return `${body}.${signature}`;
-}
-function verifySession(token) {
-  if (!token || !ADMIN_SESSION_SECRET) return null;
-  const parts = token.split('.');
-  if (parts.length !== 2) return null;
-  const expected = crypto.createHmac('sha256', ADMIN_SESSION_SECRET).update(parts[0]).digest();
-  let supplied;
-  try { supplied = Buffer.from(parts[1], 'base64url'); } catch { return null; }
-  if (expected.length !== supplied.length || !crypto.timingSafeEqual(expected, supplied)) return null;
-  try {
-    const payload = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'));
-    if (payload.exp < Date.now() || payload.user !== ADMIN_USERNAME) return null;
-    return payload;
-  } catch { return null; }
-}
-function requireAdmin(req, res, next) {
-  const token = req.headers.cookie?.split(';').map(v => v.trim()).find(v => v.startsWith('rvr_admin='))
-    ?.slice('rvr_admin='.length);
-  const session = verifySession(token);
-  if (!session) return res.status(401).json({ error: 'กรุณาเข้าสู่ระบบผู้ดูแล' });
-  req.admin = session;
-  next();
-}
-function getAdminMembers() {
-  return [...members.entries()].map(([socketId, member]) => ({
-    socketId, name: member.name, channel: member.channel,
-    transmitting: talkers.get(member.channel) === socketId
-  }));
-}
-app.get('/admin', (req, res) => res.sendFile(__dirname + '/public/admin.html'));
-app.get('/api/admin/session', (req, res) => {
-  const token = req.headers.cookie?.split(';').map(v => v.trim()).find(v => v.startsWith('rvr_admin='))
-    ?.slice('rvr_admin='.length);
-  const session = verifySession(token);
-  res.json({ authenticated: !!session, username: session?.user || null });
-});
-app.post('/api/admin/login', (req, res) => {
-  if (!ADMIN_PASSWORD || !ADMIN_SESSION_SECRET) {
-    return res.status(503).json({ error: 'ผู้ดูแลระบบยังไม่ได้ตั้งค่า ADMIN_PASSWORD และ ADMIN_SESSION_SECRET ใน Render' });
-  }
-  const ip = req.ip || req.socket.remoteAddress || 'unknown';
-  const now = Date.now();
-  const attempt = loginAttempts.get(ip) || { count: 0, until: now + 10 * 60 * 1000 };
-  if (now > attempt.until) { attempt.count = 0; attempt.until = now + 10 * 60 * 1000; }
-  if (attempt.count >= 8) return res.status(429).json({ error: 'ลองเข้าสู่ระบบมากเกินไป กรุณารอ 10 นาที' });
-  const usernameOk = safeEqual(req.body?.username || '', ADMIN_USERNAME);
-  const passwordOk = safeEqual(req.body?.password || '', ADMIN_PASSWORD);
-  if (!usernameOk || !passwordOk) {
-    attempt.count += 1; loginAttempts.set(ip, attempt);
-    return res.status(401).json({ error: 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง' });
-  }
-  loginAttempts.delete(ip);
-  const token = signSession({ user: ADMIN_USERNAME, exp: now + ADMIN_SESSION_TTL_MS });
-  res.setHeader('Set-Cookie', `rvr_admin=${token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${ADMIN_SESSION_TTL_MS / 1000}`);
-  res.json({ ok: true, username: ADMIN_USERNAME });
-});
-app.post('/api/admin/logout', (req, res) => {
-  res.setHeader('Set-Cookie', 'rvr_admin=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0');
-  res.json({ ok: true });
-});
-app.get('/api/admin/overview', requireAdmin, (req, res) => {
-  res.json({
-    system: 'RVR TAPEE POC 139038',
-    online: members.size,
-    transmitting: [...talkers.entries()].map(([channel, socketId]) => ({
-      channel, member: members.get(socketId)?.name || 'ไม่ทราบชื่อ'
-    })),
-    channels: CHANNELS.map(channel => ({ ...channel, online: countInChannel(channel.id) })),
-    members: getAdminMembers()
-  });
-});
-app.post('/api/admin/kick', requireAdmin, (req, res) => {
-  const socketId = String(req.body?.socketId || '');
-  const target = members.get(socketId);
-  if (!target) return res.status(404).json({ error: 'ไม่พบสมาชิกหรือสมาชิกออกจากระบบแล้ว' });
-  const socket = io.sockets.sockets.get(socketId);
-  if (socket) {
-    socket.emit('admin-removed', { message: 'ผู้ดูแลระบบนำคุณออกจากห้องสื่อสาร' });
-    socket.disconnect(true);
-  }
-  res.json({ ok: true });
-});
-app.post('/api/admin/broadcast', requireAdmin, (req, res) => {
-  const message = String(req.body?.message || '').trim().slice(0, 500);
-  if (!message) return res.status(400).json({ error: 'กรุณากรอกข้อความประกาศ' });
-  const announcement = { message, by: ADMIN_USERNAME, at: new Date().toISOString() };
-  io.emit('admin-announcement', announcement);
-  res.json({ ok: true, announcement });
-});
-app.post('/api/admin/release-ptt', requireAdmin, (req, res) => {
-  const channel = String(req.body?.channel || '');
-  if (!channelMap.has(channel)) return res.status(400).json({ error: 'ไม่พบห้องสื่อสาร' });
-  const socketId = talkers.get(channel);
-  if (socketId) {
-    const member = members.get(socketId);
-    talkers.delete(channel);
-    io.to(channel).emit('ptt-status', { id: socketId, name: member?.name || '', status: 'RECEIVING' });
-    io.to(socketId).emit('ptt-denied', { reason: 'ผู้ดูแลระบบยุติการส่งสัญญาณ' });
-  }
-  res.json({ ok: true });
-});
 app.get('/', (req, res) => res.sendFile(__dirname + '/public/radio.html'));
 app.get('/status', (req, res) => res.json({
   system: 'RVR TAPEE POC', room: MAIN_ROOM, status: 'ONLINE', service: 'PUSH TO TALK',
   channels: CHANNELS.map(c => ({ ...c, online: countInChannel(c.id) }))
 }));
 app.get('/api/channels', (req, res) => res.json(CHANNELS.map(c => ({ ...c, online: countInChannel(c.id) }))));
+app.get('/api/departments', (req, res) => res.json(departments));
+app.get('/api/levels', (req, res) => res.json(LEVELS));
+function requireAdmin(req, res, next) {
+  const configured = process.env.RVR_ADMIN_KEY;
+  if (!configured) return res.status(503).json({ error: 'ยังไม่ได้ตั้งค่า RVR_ADMIN_KEY ใน Environment ของเซิร์ฟเวอร์' });
+  if (req.get('x-admin-key') !== configured) return res.status(401).json({ error: 'รหัสผู้ดูแลระบบไม่ถูกต้อง' });
+  next();
+}
+function broadcastChannels() {
+  io.emit('channels', CHANNELS.map(c => ({ ...c, online: countInChannel(c.id) })));
+}
+app.post('/api/admin/departments', requireAdmin, (req, res) => {
+  const name = String(req.body?.name || '').trim().slice(0, 60);
+  if (name.length < 2) return res.status(400).json({ error: 'กรุณาระบุชื่อหน่วยงานอย่างน้อย 2 ตัวอักษร' });
+  if (departments.some(d => d.name.toLowerCase() === name.toLowerCase())) return res.status(409).json({ error: 'มีหน่วยงานชื่อนี้แล้ว' });
+  const id = `dept-${Date.now().toString(36)}`;
+  const channelId = id;
+  const dept = { id, name, channelId };
+  departments.push(dept);
+  CHANNELS.push({ id: channelId, name: `ห้อง${name}`, short: name.slice(0, 16), description: `ห้องสื่อสารประจำ${name}`, departmentId: id });
+  channelMap.set(channelId, CHANNELS[CHANNELS.length - 1]);
+  saveDepartments();
+  broadcastChannels();
+  res.status(201).json({ department: dept, channel: channelMap.get(channelId) });
+});
+app.delete('/api/admin/departments/:id', requireAdmin, (req, res) => {
+  const dept = departments.find(d => d.id === req.params.id);
+  if (!dept) return res.status(404).json({ error: 'ไม่พบหน่วยงาน' });
+  if (['center','incident-dept','fire-dept','rescue-dept','coord-dept','control-dept'].includes(dept.id)) return res.status(403).json({ error: 'ไม่อนุญาตให้ลบหน่วยงานหลักของระบบ' });
+  if (countInChannel(dept.channelId) > 0) return res.status(409).json({ error: 'ยังมีสมาชิกอยู่ในห้อง กรุณาย้ายสมาชิกออกก่อนลบ' });
+  departments = departments.filter(d => d.id !== dept.id);
+  const idx = CHANNELS.findIndex(c => c.id === dept.channelId);
+  if (idx >= 0) CHANNELS.splice(idx, 1);
+  channelMap.delete(dept.channelId);
+  saveDepartments();
+  broadcastChannels();
+  res.json({ success: true });
+});
+app.get('/api/admin/members', requireAdmin, (req, res) => {
+  const online = [];
+  for (const [socketId, member] of members) {
+    const profile = memberProfiles.get(socketId) || { level: 1, departmentId: null };
+    online.push({ socketId, name: member.name, channel: member.channel, ...profile });
+  }
+  res.json(online);
+});
+app.patch('/api/admin/members/:socketId', requireAdmin, (req, res) => {
+  const member = members.get(req.params.socketId);
+  if (!member) return res.status(404).json({ error: 'สมาชิกไม่ได้ออนไลน์หรือหมดการเชื่อมต่อแล้ว' });
+  const current = memberProfiles.get(req.params.socketId) || { level: 1, departmentId: null };
+  const level = req.body?.level === undefined ? current.level : Number(req.body.level);
+  const departmentId = req.body?.departmentId === undefined ? current.departmentId : req.body.departmentId;
+  if (!Number.isInteger(level) || level < 1 || level > 6) return res.status(400).json({ error: 'ระดับต้องอยู่ระหว่าง 1 ถึง 6' });
+  if (departmentId !== null && departmentId !== '' && !departments.some(d => d.id === departmentId)) return res.status(400).json({ error: 'ไม่พบหน่วยงานที่เลือก' });
+  memberProfiles.set(req.params.socketId, { level, departmentId: departmentId || null });
+  io.to(req.params.socketId).emit('member-profile', memberProfiles.get(req.params.socketId));
+  res.json({ socketId: req.params.socketId, ...memberProfiles.get(req.params.socketId) });
+});
 
 function countInChannel(channel) {
   let count = 0;
@@ -174,6 +151,7 @@ function leaveChannel(socket) {
   socket.to(channel).emit('member-left', { id: socket.id, name: member.name, online: Math.max(0, countInChannel(channel) - 1) });
   socket.leave(channel);
   members.delete(socket.id);
+  memberProfiles.delete(socket.id);
   io.to(channel).emit('channel-count', { channel, online: countInChannel(channel) });
 }
 function relayToPeer(socket, event, data, field) {
@@ -194,8 +172,9 @@ io.on('connection', socket => {
     leaveChannel(socket);
     const existing = roster(channel);
     members.set(socket.id, { name, channel });
+    if (!memberProfiles.has(socket.id)) memberProfiles.set(socket.id, { level: 1, departmentId: null });
     socket.join(channel);
-    socket.emit('room-joined', { room: channel, name, socketId: socket.id, members: existing, online: existing.length + 1 });
+    socket.emit('room-joined', { room: channel, name, socketId: socket.id, members: existing, online: existing.length + 1, profile: memberProfiles.get(socket.id) });
     socket.to(channel).emit('member-joined', { id: socket.id, name, online: existing.length + 1 });
     io.to(channel).emit('channel-count', { channel, online: existing.length + 1 });
   });
@@ -203,7 +182,7 @@ io.on('connection', socket => {
   socket.on('leave-room', () => leaveChannel(socket));
   socket.on('ptt-start', () => {
     const member = members.get(socket.id);
-    if (!member) return;
+    if (!member || member.channel === 'music') return;
     const current = talkers.get(member.channel);
     if (current && current !== socket.id) {
       socket.emit('ptt-denied', { reason: 'มีสมาชิกท่านอื่นกำลังพูด กรุณารอสักครู่' });
@@ -218,6 +197,23 @@ io.on('connection', socket => {
     if (!member || talkers.get(member.channel) !== socket.id) return;
     talkers.delete(member.channel);
     io.to(member.channel).emit('ptt-status', { id: socket.id, name: member.name, status: 'RECEIVING' });
+  });
+
+  socket.on('music-play', data => {
+    const member = members.get(socket.id);
+    if (!member || member.channel !== 'music') return;
+    const url = typeof data?.url === 'string' ? data.url.trim() : '';
+    try {
+      const parsed = new URL(url);
+      if (!['http:', 'https:'].includes(parsed.protocol)) return;
+    } catch { return; }
+    io.to('music').emit('music-state', { action: 'play', url, title: String(data?.title || 'เพลงจากสมาชิก').slice(0, 100), by: member.name });
+  });
+  socket.on('music-control', data => {
+    const member = members.get(socket.id);
+    if (!member || member.channel !== 'music') return;
+    if (!['pause', 'resume', 'stop'].includes(data?.action)) return;
+    io.to('music').emit('music-state', { action: data.action, by: member.name });
   });
 
   socket.on('webrtc-offer', data => relayToPeer(socket, 'webrtc-offer', data, 'offer'));

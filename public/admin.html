@@ -1,47 +1,27 @@
 <!doctype html>
-<html lang="th">
-<head>
-<meta charset="utf-8"><meta name="theme-color" content="#041326"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="RVR ADMIN"><link rel="manifest" href="/manifest.webmanifest"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>RVR TAPEE | Admin</title>
+<html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RVR TAPEE | Admin</title>
 <style>
-:root{color-scheme:dark;--bg:#041326;--panel:#0a2342;--line:#174d82;--cyan:#20c8ff;--green:#16d65b;--muted:#9bb4ce}
-*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at top,#103d6a,#041326 55%);color:#f3f8ff;font:16px system-ui,"Noto Sans Thai",sans-serif;min-height:100vh}
-header{padding:18px 20px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;background:#020b18dd;position:sticky;top:0}
-.brand{font-weight:800;letter-spacing:.4px}.brand span{color:var(--green)}main{max-width:1100px;margin:24px auto;padding:0 16px}
-.panel{background:linear-gradient(145deg,#0d2c50,#061a32);border:1px solid var(--line);border-radius:18px;padding:20px;box-shadow:0 8px 30px #0005;margin-bottom:18px}
-h1,h2{margin:0 0 14px}h1{font-size:24px}h2{font-size:19px}.muted{color:var(--muted)}input,textarea,button{font:inherit;border-radius:10px;padding:12px;border:1px solid #28618e;background:#06172c;color:white;width:100%;margin:6px 0}
-button{background:linear-gradient(#10c84f,#07862e);border:0;font-weight:800;cursor:pointer}button.secondary{background:#17446e}button.danger{background:#a72c37}.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}.stat{font-size:28px;font-weight:800;color:var(--cyan)}.pill{display:inline-block;padding:4px 9px;border:1px solid #24704c;border-radius:30px;color:#76ff9e;font-size:13px}
-table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px;border-bottom:1px solid #19436b;vertical-align:middle}td button{width:auto;padding:7px 10px;margin:0}.hidden{display:none}.error{color:#ff9c9c;min-height:24px}.room{padding:10px;border:1px solid #19436b;border-radius:12px;margin:7px 0}
-@media(max-width:600px){header{padding:14px}main{margin:14px auto}.panel{padding:15px}table{font-size:13px}th,td{padding:7px}}
-</style></head>
-<body>
-<header><div class="brand">📻 RVR TAPEE <span>ADMIN</span> · 139038</div><button id="logout" class="secondary hidden" style="width:auto">ออกจากระบบ</button></header>
-<main>
-<section id="login" class="panel" style="max-width:440px;margin:50px auto">
-<h1>เข้าสู่ระบบผู้ดูแล</h1><p class="muted">พื้นที่สำหรับผู้ดูแลระบบเท่านั้น</p>
-<form id="loginForm"><label>ชื่อผู้ใช้</label><input id="username" autocomplete="username" value="RVRADMIN" required><label>รหัสผ่าน</label><input id="password" type="password" autocomplete="current-password" required><button>เข้าสู่ระบบ</button></form><div id="loginError" class="error"></div>
-</section>
-<div id="dashboard" class="hidden">
-<section class="panel"><h1>แผงควบคุมศูนย์วิทยุ</h1><p class="muted">ตรวจสอบสมาชิกออนไลน์ จัดการการเชื่อมต่อ และประกาศจากศูนย์</p>
-<div class="row"><div class="room">สมาชิกออนไลน์<div class="stat" id="online">0</div></div><div class="room">ห้องสื่อสาร<div class="stat" id="roomCount">6</div></div><div class="room">กำลังส่งสัญญาณ<div class="stat" id="talking">0</div></div></div></section>
-<section class="panel"><h2>สถานะห้องสื่อสาร</h2><div id="channels"></div></section>
-<section class="panel"><h2>สมาชิกออนไลน์</h2><div style="overflow:auto"><table><thead><tr><th>นามเรียกขาน</th><th>ห้อง</th><th>สถานะ</th><th>จัดการ</th></tr></thead><tbody id="members"></tbody></table></div></section>
-<section class="panel"><h2>ประกาศจากศูนย์</h2><textarea id="announcement" rows="3" maxlength="500" placeholder="พิมพ์ข้อความประกาศถึงสมาชิกทุกห้อง"></textarea><button id="sendAnnouncement">ส่งประกาศทุกห้อง</button><div id="announceResult" class="muted"></div></section>
-</div>
-</main>
+*{box-sizing:border-box}body{margin:0;background:#081426;color:#eef4ff;font:16px system-ui,sans-serif;padding:18px}.wrap{max-width:900px;margin:auto}.card{background:#12243c;border:1px solid #29415f;border-radius:16px;padding:16px;margin:14px 0}h1,h2{margin:0 0 12px}p,small{color:#a9bdd5}input,select,button{font:inherit;border-radius:10px;padding:11px;border:1px solid #49627e}input,select{background:#09182a;color:white;width:100%;margin:6px 0}button{background:#2463b4;color:white;border:0;cursor:pointer;margin:4px 2px}button.danger{background:#a83242}.row{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;border-top:1px solid #29415f;padding:10px 0}.muted{color:#a9bdd5;font-size:13px}.hidden{display:none}.member{display:grid;grid-template-columns:1fr 100px 1fr auto;gap:8px;align-items:center;padding:9px 0;border-top:1px solid #29415f}@media(max-width:600px){.member{grid-template-columns:1fr 1fr}.member button{grid-column:span 2}}
+</style></head><body><div class="wrap">
+<h1>🛠 RVR TAPEE POC — Admin</h1><p>จัดการหน่วยงาน ห้องวิทยุ และระดับสมาชิกที่ออนไลน์</p>
+<section class="card"><h2>เข้าสู่ระบบผู้ดูแล</h2><input id="key" type="password" placeholder="RVR_ADMIN_KEY"><button id="login">เข้าสู่ระบบ</button><span id="status" class="muted"></span></section>
+<div id="app" class="hidden">
+<section class="card"><h2>🏢 จัดการ Department</h2><p>สร้างหน่วยงานใหม่ ระบบจะสร้างห้องวิทยุประจำหน่วยให้อัตโนมัติ</p><input id="deptName" maxlength="60" placeholder="ชื่อหน่วยงานใหม่"><button id="addDept">+ สร้างหน่วยงานและห้องวิทยุ</button><div id="departments"></div></section>
+<section class="card"><h2>👥 สมาชิกออนไลน์และระดับ LEVEL</h2><p>ปรับระดับ 1–6 และกำหนดหน่วยงานให้สมาชิกที่ออนไลน์อยู่</p><div id="members"></div></section>
+<section class="card"><h2>ระดับสิทธิ์</h2><div id="levels"></div></section>
+</div></div>
 <script>
-const $=id=>document.getElementById(id);
-async function api(url,options={}){const r=await fetch(url,{...options,headers:{'Content-Type':'application/json',...(options.headers||{})}});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||'เกิดข้อผิดพลาด');return d}
-function showDashboard(on){$('login').classList.toggle('hidden',on);$('dashboard').classList.toggle('hidden',!on);$('logout').classList.toggle('hidden',!on)}
-$('loginForm').addEventListener('submit',async e=>{e.preventDefault();$('loginError').textContent='';try{await api('/api/admin/login',{method:'POST',body:JSON.stringify({username:$('username').value,password:$('password').value})});$('password').value='';showDashboard(true);refresh()}catch(err){$('loginError').textContent=err.message}});
-$('logout').onclick=async()=>{await api('/api/admin/logout',{method:'POST'});showDashboard(false)};
-async function refresh(){try{const d=await api('/api/admin/overview');$('online').textContent=d.online;$('roomCount').textContent=d.channels.length;$('talking').textContent=d.transmitting.length;
-$('channels').innerHTML=d.channels.map(c=>`<div class="room"><b>${esc(c.name)}</b> <span class="pill">${c.online} คนออนไลน์</span> <button class="secondary" style="float:right;width:auto" onclick="release('${esc(c.id)}')">ยุติ PTT</button><div class="muted">${esc(c.description)}</div></div>`).join('');
-$('members').innerHTML=d.members.map(m=>`<tr><td>${esc(m.name)}</td><td>${esc(m.channel)}</td><td>${m.transmitting?'กำลังพูด':'รับฟัง'}</td><td><button class="danger" onclick="kick('${esc(m.socketId)}')">นำออก</button></td></tr>`).join('')||'<tr><td colspan="4">ยังไม่มีสมาชิกออนไลน์</td></tr>';
-}catch(e){if(e.message.includes('เข้าสู่ระบบ'))showDashboard(false)}}
-function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-window.kick=async id=>{if(!confirm('ยืนยันนำสมาชิกออกจากระบบ?'))return;try{await api('/api/admin/kick',{method:'POST',body:JSON.stringify({socketId:id})});refresh()}catch(e){alert(e.message)}};
-window.release=async channel=>{try{await api('/api/admin/release-ptt',{method:'POST',body:JSON.stringify({channel})});refresh()}catch(e){alert(e.message)}};
-$('sendAnnouncement').onclick=async()=>{try{await api('/api/admin/broadcast',{method:'POST',body:JSON.stringify({message:$('announcement').value})});$('announceResult').textContent='ส่งประกาศแล้ว';$('announcement').value=''}catch(e){$('announceResult').textContent=e.message}};
-(async()=>{try{const s=await api('/api/admin/session');if(s.authenticated){showDashboard(true);refresh()}}catch(e){};setInterval(()=>{if(!$('dashboard').classList.contains('hidden'))refresh()},8000)})();
-</script><script>if("serviceWorker" in navigator){window.addEventListener("load",()=>navigator.serviceWorker.register("/sw.js").catch(()=>{}));}</script></body></html>
+const $=id=>document.getElementById(id);let adminKey='';
+async function api(path,opts={}){const r=await fetch(path,{...opts,headers:{'Content-Type':'application/json','x-admin-key':adminKey,...opts.headers}});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||'เกิดข้อผิดพลาด');return d}
+function msg(t){$('status').textContent=t}
+async function refresh(){const [deps,mem,levels]=await Promise.all([fetch('/api/departments').then(r=>r.json()),api('/api/admin/members'),fetch('/api/levels').then(r=>r.json())]);
+$('departments').innerHTML=deps.map(d=>`<div class="row"><div><b>${esc(d.name)}</b><div class="muted">ห้อง: ${esc(d.channelId)}</div></div>${['center','incident-dept','fire-dept','rescue-dept','coord-dept','control-dept'].includes(d.id)?'<span class="muted">หน่วยงานหลัก</span>':`<button class="danger" data-del="${esc(d.id)}">ลบ</button>`}</div>`).join('');
+$('levels').innerHTML=levels.map(x=>`<div class="row"><b>LEVEL ${x.level}</b><span>${esc(x.name)}</span></div>`).join('');
+$('members').innerHTML=mem.length?mem.map(m=>`<div class="member"><div><b>${esc(m.name)}</b><div class="muted">${esc(m.channel)}</div></div><select data-level="${esc(m.socketId)}">${levels.map(l=>`<option value="${l.level}" ${l.level===m.level?'selected':''}>LEVEL ${l.level} · ${esc(l.name)}</option>`).join('')}</select><select data-dept="${esc(m.socketId)}"><option value="">ยังไม่กำหนดหน่วย</option>${deps.map(d=>`<option value="${esc(d.id)}" ${m.departmentId===d.id?'selected':''}>${esc(d.name)}</option>`).join('')}</select><button data-save="${esc(m.socketId)}">บันทึก</button></div>`).join(''):'<p>ไม่มีสมาชิกออนไลน์ในขณะนี้</p>';
+}
+function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+$('login').onclick=async()=>{adminKey=$('key').value;try{await refresh();$('app').classList.remove('hidden');msg('เข้าสู่ระบบสำเร็จ')}catch(e){msg(e.message)}};
+$('addDept').onclick=async()=>{try{await api('/api/admin/departments',{method:'POST',body:JSON.stringify({name:$('deptName').value})});$('deptName').value='';await refresh();msg('สร้างหน่วยงานและห้องวิทยุแล้ว')}catch(e){msg(e.message)}};
+$('departments').onclick=async e=>{const id=e.target.dataset.del;if(id&&confirm('ยืนยันลบหน่วยงานนี้? ห้องจะถูกลบด้วย')){try{await api('/api/admin/departments/'+encodeURIComponent(id),{method:'DELETE'});await refresh();msg('ลบหน่วยงานแล้ว')}catch(err){msg(err.message)}}};
+$('members').onclick=async e=>{const id=e.target.dataset.save;if(id){const level=Number(document.querySelector(`[data-level="${CSS.escape(id)}"]`).value);const departmentId=document.querySelector(`[data-dept="${CSS.escape(id)}"]`).value||null;try{await api('/api/admin/members/'+encodeURIComponent(id),{method:'PATCH',body:JSON.stringify({level,departmentId})});msg('บันทึกสิทธิ์สมาชิกแล้ว')}catch(err){msg(err.message)}}};
+</script></body></html>

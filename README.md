@@ -26,11 +26,19 @@ Microphone access requires HTTPS in production (or localhost during local testin
 This is a mesh WebRTC design: every participant sends audio directly to other participants in the same channel. It is suitable for a small group test, but bandwidth and device load rise as the number of simultaneous members grows. For larger deployments, use an SFU media server and a TURN service. The PTT lock is in-memory and resets when the server restarts; multiple server instances require shared state (for example Redis).
 
 
-## Admin dashboard
-- Admin URL: `/admin`
-- Default admin username: `RVRADMIN` (override with `ADMIN_USERNAME`).
-- Set `ADMIN_PASSWORD` and `ADMIN_SESSION_SECRET` as Render environment variables before using the dashboard. Use long, unique random secrets; do not commit them to GitHub or share them in chat.
-- `ADMIN_SESSION_SECRET` should be a random value of at least 32 characters.
-- Admin sessions use an HttpOnly, Secure, SameSite=Strict cookie and expire after 12 hours.
-- Login attempts are rate-limited in memory. Admin actions: view online members and room status, remove an online socket, release PTT in a room, and broadcast a notice to connected clients.
-- The admin dashboard does not yet provide persistent member accounts or durable audit history. Those require a database and are a separate next phase.
+## RVR MUSIC ROOM (รุ่นปรับปรุง)
+- เพิ่มห้อง `music` สำหรับฟังเพลงออนไลน์ แยกจากห้องวิทยุ
+- ห้องเพลงไม่ขอสิทธิ์ไมโครโฟนและไม่อนุญาต PTT
+- สมาชิกในห้องเดียวกันได้รับคำสั่งเล่น/หยุดเพลงผ่าน Socket.IO
+- ใช้ URL ไฟล์เสียงหรือสตรีม HTTP(S) ที่ได้รับอนุญาตและรองรับการเล่นในเบราว์เซอร์
+- บางเบราว์เซอร์อาจต้องให้ผู้ใช้แตะปุ่มเล่นเพื่ออนุญาตเสียง
+
+## V2 — Music, Department & Level Administration
+- `/admin.html` หน้าแอดมินสำหรับจัดการ Department และระดับสมาชิกออนไลน์
+- เพิ่ม Department แล้วสร้างห้องวิทยุประจำหน่วยให้อัตโนมัติ
+- ป้องกันการลบหน่วยงานหลัก และไม่ให้ลบหน่วยงานที่ยังมีสมาชิกออนไลน์
+- กำหนดระดับสมาชิก LEVEL 1–6 และสังกัดหน่วยงานให้สมาชิกออนไลน์
+- ตั้งค่า Environment Variable `RVR_ADMIN_KEY` เป็นรหัสลับผู้ดูแลระบบก่อนใช้งาน
+- ตั้งค่า `RVR_DATA_DIR` เป็นโฟลเดอร์บน Persistent Disk ของ Render เช่น `/var/data` เพื่อเก็บรายการ Department ข้ามการ deploy
+- หากไม่ตั้ง Persistent Disk ข้อมูล Department ที่สร้างใหม่อาจหายเมื่อ Render รีสตาร์ตหรือ deploy ใหม่
+- หมายเหตุ: ระดับสมาชิกในรุ่นนี้เป็นโปรไฟล์ของการเชื่อมต่อที่ออนไลน์อยู่ ยังไม่ใช่บัญชีสมาชิกถาวร; ระบบบัญชี/รหัสผ่านและการยืนยันตัวตนต้องพัฒนาต่อก่อนเปิดใช้จริง
