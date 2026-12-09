@@ -233,7 +233,7 @@ socket.on("connect",()=>{
 socket.on("room-joined",data=>{
   status("เข้าห้อง 139038 แล้ว");
 });
-
+ 
 socket.on("member-joined",async data=>{
   addMember(data.id,data.name);
   if (stream) await callPeer(data.id);
