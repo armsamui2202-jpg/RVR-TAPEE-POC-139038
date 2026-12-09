@@ -1,7 +1,7 @@
 {
   "name": "rvr_tapee_server",
-  "version": "3.0.0",
-  "description": "RVR TAPEE POC v3.0 multi-room, member accounts, Level 1-10 and PTT controls",
+  "version": "2.0.0",
+  "description": "RVR TAPEE POC server with music room and department administration",
   "main": "index.js",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",

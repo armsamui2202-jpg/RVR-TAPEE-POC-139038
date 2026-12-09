@@ -43,20 +43,19 @@ This is a mesh WebRTC design: every participant sends audio directly to other pa
 - หากไม่ตั้ง Persistent Disk ข้อมูล Department ที่สร้างใหม่อาจหายเมื่อ Render รีสตาร์ตหรือ deploy ใหม่
 - หมายเหตุ: ระดับสมาชิกในรุ่นนี้เป็นโปรไฟล์ของการเชื่อมต่อที่ออนไลน์อยู่ ยังไม่ใช่บัญชีสมาชิกถาวร; ระบบบัญชี/รหัสผ่านและการยืนยันตัวตนต้องพัฒนาต่อก่อนเปิดใช้จริง
 
+## การอัปเดตฟังก์ชันแชทและสิทธิ์ ADMIN (รุ่นปรับปรุง)
+- เพิ่มแชทข้อความแยกตามห้อง และเก็บประวัติล่าสุดในหน่วยความจำของเซิร์ฟเวอร์ (สูงสุด 100 ข้อความต่อห้อง; รีสตาร์ตแล้วประวัติจะเริ่มใหม่)
+- เพิ่มส่งภาพ PNG/JPG/WEBP ขนาดไม่เกินประมาณ 1 MB ผ่านแชท
+- ป้องกันการเข้าห้อง `control` จากสมาชิกทั่วไป โดยต้องยืนยัน `RVR_ADMIN_KEY` ผ่าน Socket.IO ก่อน
+- ตั้งค่า Environment บน Render: `RVR_ADMIN_KEY` เป็นรหัสลับที่คาดเดายาก ห้ามเผยแพร่ให้สมาชิกทั่วไป
+- สมาชิกทั่วไปยังไม่ต้องสมัครสมาชิกหรือสร้างบัญชี
 
-## คลังเพลงและการเล่นพร้อมกัน (Music Library Sync)
-- ผู้ดูแลเข้าสู่ `/admin.html` ด้วย `RVR_ADMIN_KEY` แล้วอัปโหลด MP3 ได้สูงสุด 15 MB ต่อไฟล์
-- ตั้ง `RVR_DATA_DIR=/var/data` บน Render และผูก Persistent Disk ที่ `/var/data` เพื่อเก็บคลังเพลงและข้อมูลหน่วยงานข้ามการ deploy
-- สมาชิกเข้าห้อง `RVR MUSIC ROOM` แล้วเลือกเพลงจากคลัง กดเล่น/หยุดชั่วคราว/หยุดได้
-- เซิร์ฟเวอร์ส่งสถานะเพลงและเวลาเริ่ม/ตำแหน่งเพลงให้สมาชิกใหม่ เพื่อซิงก์ตำแหน่งการเล่นโดยประมาณ
-- เบราว์เซอร์มือถืออาจบล็อก autoplay; สมาชิกอาจต้องแตะปุ่มเล่นบน audio player ครั้งแรกด้วยตนเอง
-- ระบบนี้เก็บไฟล์บน Persistent Disk ของเซิร์ฟเวอร์ ไม่ใช่บริการ CDN; จำกัดไฟล์ 15 MB ต่อเพลง
+หมายเหตุ: การส่งภาพในรุ่นนี้เป็นการส่งผ่าน Socket.IO และเก็บในประวัติชั่วคราว ไม่ใช่คลังภาพถาวร; TURN server ยังต้องตั้งค่าแยกหากเครือข่ายมือถือบางรายเชื่อมต่อเสียงแบบ P2P ไม่สำเร็จ
 
 
-## RVR MUSIC ROOM V2.3 — MP3 + YouTube
-
-- MP3 files uploaded by an administrator are served from `/media/music/` and selected from the music library.
-- HTTPS audio URLs must point directly to playable audio media; ordinary web pages and YouTube watch URLs are not audio-file URLs.
-- YouTube links (`youtube.com/watch`, `youtu.be`, `/shorts/`, `/embed/`, `/live/`) are played using the official YouTube IFrame Player API, separately from the HTML audio player.
-- Shared play/pause/resume/stop state is broadcast to members in the `music` room. Mobile browsers may require each listener to tap the YouTube play button once because autoplay can be blocked.
-- Some YouTube videos cannot be embedded due to owner settings, age/region restrictions, or YouTube policy. Use content you have permission to play and embed.
+## RVR TAPEE POC V2 interface update
+- Updated the mobile interface to a dark navy/red RVR TAPEE theme.
+- The landing screen now focuses on selecting a communication room.
+- Each room opens a separate room screen with callsign entry, PTT, online members, and room chat.
+- Added a leave-room action so members can return to the room list cleanly.
+- Existing server-side room chat, image sending, PTT signaling, and admin-only CONTROL authentication are retained.
